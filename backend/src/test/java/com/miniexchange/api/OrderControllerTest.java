@@ -8,6 +8,7 @@ import com.miniexchange.domain.OrderSide;
 import com.miniexchange.domain.OrderStatus;
 import com.miniexchange.domain.OrderType;
 import com.miniexchange.engine.OrderBookSnapshot;
+import com.miniexchange.engine.RejectReason;
 import com.miniexchange.service.OrderService;
 import com.miniexchange.service.TradeService;
 import org.junit.jupiter.api.Test;
@@ -41,9 +42,9 @@ class OrderControllerTest {
                 .price(50_000L).quantity(10L).remainingQuantity(10L)
                 .status(OrderStatus.OPEN).createdAt(LocalDateTime.now())
                 .build();
-        when(orderService.submitOrder(any(), any(), anyLong(), anyLong())).thenReturn(saved);
+        when(orderService.submitOrder(anyLong(), any(), any(), anyLong(), anyLong())).thenReturn(saved);
 
-        OrderRequest req = new OrderRequest(OrderSide.BUY, OrderType.LIMIT, 50_000L, 10L);
+        OrderRequest req = new OrderRequest(1L, OrderSide.BUY, OrderType.LIMIT, 50_000L, 10L);
         mockMvc.perform(post("/orders")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(objectMapper.writeValueAsString(req)))
@@ -55,7 +56,7 @@ class OrderControllerTest {
     @Test
     void postOrder_invalidRequest_returns400() throws Exception {
         String body = """
-                {"side":"BUY","type":"LIMIT","price":50000,"quantity":0}
+                {"accountId":1,"side":"BUY","type":"LIMIT","price":50000,"quantity":0}
                 """;
         mockMvc.perform(post("/orders")
                         .contentType(MediaType.APPLICATION_JSON)
@@ -102,5 +103,18 @@ class OrderControllerTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$[0].price").value(50000))
                 .andExpect(jsonPath("$[0].quantity").value(5));
+    }
+
+    @Test
+    void postOrder_rejected_returns422WithReason() throws Exception {
+        when(orderService.submitOrder(anyLong(), any(), any(), anyLong(), anyLong()))
+                .thenThrow(new OrderService.RejectedException(RejectReason.INSUFFICIENT_CASH));
+
+        mockMvc.perform(post("/orders").contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"accountId":1,"side":"BUY","type":"LIMIT","price":50000,"quantity":1}
+                                """))
+                .andExpect(status().isUnprocessableEntity())
+                .andExpect(jsonPath("$.code").value("INSUFFICIENT_CASH"));
     }
 }

@@ -14,7 +14,7 @@ export function MetricsPanel() {
         <MetricCard label="미체결 주문" value={m.openOrderCount.toLocaleString()} />
       </div>
       <p className="metrics-note">
-        실시간 데모 시뮬레이터 속도입니다. 엔진 최대 처리량 <b>~37만 orders/s</b>는 README 성능테스트 참고.
+        실시간 데모 시뮬레이터 속도입니다. 부하 시험 결과는 README 성능 테스트 참고.
       </p>
     </div>
   );

@@ -9,6 +9,7 @@ import java.time.LocalDateTime;
 
 public record OrderResponse(
         Long id,
+        Long accountId,
         String clientOrderId,
         OrderSide side,
         OrderType type,
@@ -20,7 +21,7 @@ public record OrderResponse(
 ) {
     public static OrderResponse from(Order o) {
         return new OrderResponse(
-                o.getId(), o.getClientOrderId(),
+                o.getId(), o.getAccountId(), o.getClientOrderId(),
                 o.getSide(), o.getType(),
                 o.getPrice(), o.getQuantity(),
                 o.getRemainingQuantity(), o.getStatus(),

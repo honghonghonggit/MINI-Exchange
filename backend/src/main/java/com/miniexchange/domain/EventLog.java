@@ -28,7 +28,9 @@ public class EventLog {
     private LocalDateTime timestamp;
 
     public enum EventType {
+        ACCOUNT_OPENED,
         ORDER_SUBMITTED,
+        ORDER_REJECTED,
         ORDER_CANCELLED,
         ORDER_FILLED,
         ORDER_PARTIAL,

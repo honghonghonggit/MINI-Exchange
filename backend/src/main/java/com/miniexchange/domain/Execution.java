@@ -14,8 +14,8 @@ import java.time.LocalDateTime;
 @AllArgsConstructor
 public class Execution {
 
+    /** 매칭 코어가 발급한다. 빈 번호가 없으므로 체결 누락을 번호만으로 확인할 수 있다. */
     @Id
-    @GeneratedValue(strategy = GenerationType.IDENTITY)
     private Long id;
 
     @ManyToOne(fetch = FetchType.LAZY)

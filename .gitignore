@@ -36,6 +36,9 @@ out/
 ### VS Code ###
 .vscode/
 
+### 저널 (로컬 실행 시 생성) ###
+backend/data/
+
 ### 로그 (로컬 실행 시 생성) ###
 *.log
 

@@ -1,56 +1,63 @@
 package com.miniexchange.integration;
 
 import com.miniexchange.api.dto.ReplayResult;
-import com.miniexchange.domain.EventLog.EventType;
 import com.miniexchange.domain.OrderSide;
 import com.miniexchange.domain.OrderType;
-import com.miniexchange.repository.EventLogRepository;
+import com.miniexchange.service.AccountService;
+import com.miniexchange.service.Exchange;
 import com.miniexchange.service.OrderService;
 import com.miniexchange.service.ReplayService;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.jdbc.core.JdbcTemplate;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.awaitility.Awaitility.await;
 import static java.util.concurrent.TimeUnit.SECONDS;
 
 /**
- * 통합 테스트: 라이브로 발생시킨 주문/체결을 event_logs만으로 리플레이해 재구성하고,
- * 재구성 체결이 원본과 정확히 일치하는지(결정성) 확인한다.
- * 소액 가격대(50,000 근처)라 VI는 발동하지 않으므로 순수 가격-시간 우선 재구성과 원본이 일치한다.
+ * 통합 테스트: 실제 엔진으로 VI 정지·해제까지 일으킨 뒤 저널만으로 재구성하고,
+ * 체결 하나하나와 최종 잔고·호가창이 DB와 일치하는지 확인한다.
  */
-@SpringBootTest
+@SpringBootTest(properties = "spring.datasource.url=jdbc:h2:mem:replay;DB_CLOSE_DELAY=-1;MODE=PostgreSQL")
 class ReplayIntegrationTest {
 
     @Autowired OrderService orderService;
+    @Autowired AccountService accountService;
     @Autowired ReplayService replayService;
-    @Autowired EventLogRepository eventLogRepository;
+    @Autowired Exchange exchange;
+    @Autowired JdbcTemplate jdbc;
 
     @Test
-    void 이벤트로그를_리플레이하면_원본_체결과_정확히_일치한다() {
-        eventLogRepository.deleteAll();
+    void VI가_발동한_구간도_저널로_재구성하면_DB와_정확히_일치한다() {
+        long seller = accountService.open("seller").id();
+        long buyer = accountService.open("buyer").id();
+        orderService.submitOrder(seller, OrderSide.SELL, OrderType.LIMIT, 50_000L, 5L);
+        orderService.submitOrder(seller, OrderSide.SELL, OrderType.LIMIT, 50_100L, 5L);
+        orderService.submitOrder(buyer, OrderSide.BUY, OrderType.LIMIT, 50_000L, 3L);   // 3
+        orderService.submitOrder(buyer, OrderSide.BUY, OrderType.LIMIT, 50_100L, 7L);   // 2(@50000)+5(@50100)
 
-        // 부분체결·복수 체결을 포함하도록 여러 주문 투입 (VI 미발동 범위)
-        orderService.submitOrder(OrderSide.SELL, OrderType.LIMIT, 50_000L, 5L);
-        orderService.submitOrder(OrderSide.SELL, OrderType.LIMIT, 50_100L, 5L);
-        orderService.submitOrder(OrderSide.BUY, OrderType.LIMIT, 50_000L, 3L);   // 부분체결 3
-        orderService.submitOrder(OrderSide.BUY, OrderType.LIMIT, 50_100L, 7L);   // 2(@50000)+5(@50100)
+        orderService.submitOrder(seller, OrderSide.SELL, OrderType.LIMIT, 53_000L, 1L);
+        orderService.submitOrder(buyer, OrderSide.BUY, OrderType.MARKET, 0L, 1L);       // +6% → 정지
+        orderService.submitOrder(seller, OrderSide.SELL, OrderType.LIMIT, 53_000L, 4L); // 정지 중 쌓임
+        orderService.submitOrder(buyer, OrderSide.BUY, OrderType.LIMIT, 53_000L, 4L);
 
-        // 비동기 persist 완료 대기: EXECUTION 3건이 모두 기록될 때까지
-        await().atMost(5, SECONDS).until(() ->
-                eventLogRepository.findAll().stream()
-                        .filter(e -> e.getEventType() == EventType.EXECUTION).count() == 3);
+        // 5초 뒤 해제되며 쌓인 주문이 체결될 때까지
+        await().atMost(10, SECONDS).until(() -> exchange.projector().lag() == 0
+                && jdbc.queryForObject("SELECT count(*) FROM executions", Long.class) == 5);
 
         ReplayResult result = replayService.replay();
-
-        System.out.println("\n===== 리플레이 결과 =====\n" + result + "\n========================");
-
         assertThat(result.matched()).isTrue();
-        assertThat(result.regeneratedExecutions()).isEqualTo(result.recordedExecutions());
-        assertThat(result.regeneratedQuantity()).isEqualTo(result.recordedQuantity());
-        assertThat(result.regeneratedExecutions()).isEqualTo(3);
-        assertThat(result.regeneratedQuantity()).isEqualTo(10L); // 3 + 2 + 5
-        assertThat(result.inputEvents()).isEqualTo(4);           // 제출 4건(취소 없음)
+        assertThat(result.viHalts()).isEqualTo(1);
+        assertThat(result.regeneratedExecutions()).isEqualTo(5);
+        assertThat(result.regeneratedQuantity()).isEqualTo(15L);
+
+        // 비교가 형식적이지 않은지: DB 값을 하나만 바꿔도 어긋남을 찾아야 한다
+        jdbc.update("UPDATE accounts SET cash = cash + 1 WHERE id = ?", buyer);
+        assertThat(replayService.replay().matched()).isFalse();
+        jdbc.update("UPDATE accounts SET cash = cash - 1 WHERE id = ?", buyer);
+        jdbc.update("UPDATE executions SET price = price + 1 WHERE id = 3");
+        assertThat(replayService.replay().matched()).isFalse();
     }
 }

@@ -22,6 +22,11 @@ spring:
     show-sql: false
     open-in-view: false
 
+exchange:
+  journal-dir: ""          # 비우면 임시 폴더. 기본 DB가 메모리라 저널만 남아도 쓸 데가 없다
+  queue-capacity: 10000    # 처리를 기다릴 수 있는 명령 수
+  max-lag: 50000           # DB 반영이 이만큼 밀리면 새 주문을 503으로 거절
+
 simulator:
   enabled: true
   interval-ms: 500
@@ -42,9 +47,15 @@ spring:
       # Neon free는 동시 연결 수가 제한적이라 풀을 작게 유지한다.
       maximum-pool-size: 5
       minimum-idle: 1
+      data-source-properties:
+        reWriteBatchedInserts: true   # 묶음 INSERT를 여러 행짜리 한 문장으로 합쳐 보낸다
   jpa:
     hibernate:
       ddl-auto: update
     properties:
       hibernate:
         dialect: org.hibernate.dialect.PostgreSQLDialect
+
+exchange:
+  # DB에 아직 반영되지 않은 주문은 여기에만 있다. 재시작해도 남는 디스크를 지정할 것.
+  journal-dir: ${JOURNAL_DIR:./data/journal}

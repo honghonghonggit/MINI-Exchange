@@ -1,123 +1,109 @@
 package com.miniexchange.service;
 
-import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
 import com.miniexchange.api.dto.ReplayResult;
-import com.miniexchange.domain.*;
-import com.miniexchange.engine.MatchResult;
-import com.miniexchange.engine.OrderBook;
+import com.miniexchange.config.MatchingEngineConfig;
+import com.miniexchange.engine.CoreState;
+import com.miniexchange.engine.ExchangeCore;
 import com.miniexchange.engine.OrderBookSnapshot;
-import com.miniexchange.repository.EventLogRepository;
-import lombok.RequiredArgsConstructor;
+import com.miniexchange.engine.Trade;
+import com.miniexchange.journal.Journal;
+import com.miniexchange.journal.Journal.Segment;
+import com.miniexchange.projection.ProjectionStore;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.data.domain.PageRequest;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Transactional;
 
+import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.util.ArrayList;
-import java.util.Collections;
-import java.util.HashSet;
 import java.util.List;
-import java.util.Set;
 
 /**
- * 이벤트 리플레이.
+ * 저널 리플레이.
  * 설계 결정:
- *   - event_logs의 주문 입력(ORDER_SUBMITTED/ORDER_CANCELLED)만 발생 순서대로 꺼내
- *     완전히 새로운 OrderBook에 가격-시간 우선으로 다시 매칭한다 → 라이브 상태는 건드리지 않음.
- *   - 단일 매칭 스레드 + 결정적 매칭이므로, "같은 입력을 같은 순서로 넣으면 같은 체결이 나온다".
- *     이를 원본 EXECUTION 기록과 대조해 검증한다(이벤트 소싱의 사후 복원 가능성 증명).
- *   - 메모리 보호: event_logs는 24시간 무한히 증가하므로 전체를 로드하지 않고 최근 윈도우
- *     (REPLAY_LIMIT건)만 재생한다. 전체 로드는 상시 배포 환경에서 OOM을 유발한다.
- *   - 한계(정직): (1) 순수 가격-시간 우선 재구성이라 라이브에서 VI가 매칭을 지연시킨 구간이
- *     있으면 차이가 날 수 있고, (2) 윈도우 경계 밖에서 제출된 주문은 재구성 책에 없으므로
- *     양쪽 주문이 모두 윈도우 안에서 제출된 체결만 원본 비교 대상으로 삼는다.
+ *   - 저널 조각의 머리에 담긴 상태에서 시작해, 기록된 명령만으로 체결과 최종 상태를 다시 만든다.
+ *     라이브 상태는 건드리지 않는다.
+ *   - 재구성 결과를 DB에 저장된 체결 하나하나, 그리고 계좌 잔고·호가창 전체와 비교한다.
+ *     둘은 서로 다른 경로로 만들어졌으므로 일치하면 저장 과정에 유실이나 왜곡이 없었다는 뜻이다.
+ *   - 명령에 시각이 함께 기록돼 VI 정지·해제도 똑같이 재현된다.
  */
 @Slf4j
 @Service
-@RequiredArgsConstructor
 public class ReplayService {
 
-    private static final int REPLAY_LIMIT = 5_000;
+    private static final long MIN_COMMANDS = 5_000;
 
-    private final EventLogRepository eventLogRepository;
-    private final ObjectMapper objectMapper;
+    private final Exchange exchange;
+    private final ProjectionStore store;
 
-    @Transactional(readOnly = true)
-    public ReplayResult replay() {
-        // 메모리 보호: 전체가 아니라 최근 REPLAY_LIMIT건만 로드(id 내림차순) → 발생 순서로 뒤집어 재생.
-        List<EventLog> events = new ArrayList<>(
-                eventLogRepository.findRecent(PageRequest.of(0, REPLAY_LIMIT)));
-        Collections.reverse(events);
+    public ReplayService(Exchange exchange, ProjectionStore store) {
+        this.exchange = exchange;
+        this.store = store;
+    }
 
-        OrderBook book = new OrderBook();
-        Set<Long> submittedIds = new HashSet<>(); // 이 윈도우 안에서 제출된 주문 id
-        List<MatchResult> regenerated = new ArrayList<>();
-        int inputEvents = 0;
-        int recordedExecutions = 0;
-        long recordedQuantity = 0;
-
-        for (EventLog e : events) {
-            switch (e.getEventType()) {
-                case ORDER_SUBMITTED -> {
-                    inputEvents++;
-                    Order o = toOrder(e);
-                    submittedIds.add(o.getId());
-                    regenerated.addAll(book.submit(o));
-                }
-                case ORDER_CANCELLED -> {
-                    inputEvents++;
-                    book.cancel(parse(e).get("orderId").asLong());
-                }
-                case EXECUTION -> {
-                    JsonNode p = parse(e);
-                    // 양쪽 주문이 모두 이 윈도우 안에서 제출된 체결만 원본 비교에 포함(경계 효과 제거)
-                    if (submittedIds.contains(p.get("buyOrderId").asLong())
-                            && submittedIds.contains(p.get("sellOrderId").asLong())) {
-                        recordedExecutions++;
-                        recordedQuantity += p.get("quantity").asLong();
-                    }
-                }
-                default -> { /* ORDER_FILLED/PARTIAL, VI_* 는 입력이 아니므로 무시 */ }
+    /** 동시에 여러 번 돌리면 메모리를 그만큼 쓰므로 한 번에 하나만 한다. */
+    public synchronized ReplayResult replay() {
+        return store.inSnapshot(db -> {
+            try {
+                return replayUpTo(db);
+            } catch (IOException e) {
+                throw new UncheckedIOException(e);
             }
-        }
-
-        long regeneratedQuantity = regenerated.stream().mapToLong(MatchResult::quantity).sum();
-        boolean matched = regenerated.size() == recordedExecutions
-                && regeneratedQuantity == recordedQuantity;
-
-        OrderBookSnapshot snap = book.snapshot();
-        log.info("리플레이: 입력 {}건 → 체결 {}건(원본 {}건), 일치={}",
-                inputEvents, regenerated.size(), recordedExecutions, matched);
-
-        return new ReplayResult(
-                inputEvents, regenerated.size(), regeneratedQuantity,
-                recordedExecutions, recordedQuantity, matched,
-                snap.bids().size(), snap.asks().size());
+        });
     }
 
-    private Order toOrder(EventLog e) {
-        JsonNode p = parse(e);
-        long qty = p.get("quantity").asLong();
-        return Order.builder()
-                .id(p.get("orderId").asLong())
-                .clientOrderId("replay-" + p.get("orderId").asLong())
-                .side(OrderSide.valueOf(p.get("side").asText()))
-                .type(OrderType.valueOf(p.get("type").asText()))
-                .price(p.get("price").asLong())
-                .quantity(qty)
-                .remainingQuantity(qty)
-                .status(OrderStatus.OPEN)
-                .createdAt(e.getTimestamp())
-                .updatedAt(e.getTimestamp())
-                .build();
+    private ReplayResult replayUpTo(CoreState db) throws IOException {
+        List<Segment> window = window(db.seq());
+        if (window.isEmpty()) return new ReplayResult(0, 0, 0, 0, 0, true, 0, 0, 0);
+
+        CoreState start = Journal.readHeader(window.get(0));
+        ExchangeCore core = new ExchangeCore(start, MatchingEngineConfig.newGuard());
+        List<Trade> regenerated = new ArrayList<>();
+        int[] halts = {0};
+        for (Segment s : window) {
+            Journal.read(s, c -> {
+                if (c.seq() > db.seq()) return; // 아직 DB에 없는 명령
+                var outcome = core.apply(c);
+                regenerated.addAll(outcome.trades());
+                if (outcome.vi() != null && outcome.vi().halted()) halts[0]++;
+            });
+        }
+
+        CoreState end = core.state();
+        List<long[]> recorded = store.trades(start.scalars().nextTradeId(), db.scalars().nextTradeId());
+        boolean matched = sameTrades(regenerated, recorded) && end.equals(db);
+        OrderBookSnapshot book = core.bookSnapshot();
+        long inputs = end.seq() - start.seq();
+        log.info("리플레이: 명령 {}건 → 체결 {}건(저장 {}건), VI {}회, 일치={}",
+                inputs, regenerated.size(), recorded.size(), halts[0], matched);
+        return new ReplayResult((int) inputs,
+                regenerated.size(), regenerated.stream().mapToLong(Trade::quantity).sum(),
+                recorded.size(), recorded.stream().mapToLong(t -> t[2]).sum(),
+                matched, book.bids().size(), book.asks().size(), halts[0]);
     }
 
-    private JsonNode parse(EventLog e) {
-        try {
-            return objectMapper.readTree(e.getPayload());
-        } catch (Exception ex) {
-            throw new IllegalStateException("이벤트 payload 파싱 실패: " + e.getPayload(), ex);
+    /** 끊김 없이 이어지는 최근 조각들. 너무 짧으면 보여 줄 것이 없으므로 앞 조각까지 넓힌다. */
+    private List<Segment> window(long dbSeq) throws IOException {
+        List<Segment> all = exchange.journal().segments().stream().filter(s -> s.firstSeq() <= dbSeq + 1).toList();
+        int from = all.size() - 1;
+        while (from > 0 && dbSeq - all.get(from).firstSeq() + 1 < MIN_COMMANDS
+                && endsAt(all.get(from - 1), all.get(from).firstSeq() - 1)) from--;
+        return from < 0 ? List.of() : all.subList(from, all.size());
+    }
+
+    private static boolean endsAt(Segment s, long seq) throws IOException {
+        long[] last = {s.firstSeq() - 1};
+        Journal.read(s, c -> last[0] = c.seq());
+        return last[0] == seq;
+    }
+
+    private static boolean sameTrades(List<Trade> a, List<long[]> b) {
+        if (a.size() != b.size()) return false;
+        for (int i = 0; i < a.size(); i++) {
+            Trade t = a.get(i);
+            long[] r = b.get(i);
+            if (t.id() != r[0] || t.price() != r[1] || t.quantity() != r[2]
+                    || t.buyOrderId() != r[3] || t.sellOrderId() != r[4]) return false;
         }
+        return true;
     }
 }

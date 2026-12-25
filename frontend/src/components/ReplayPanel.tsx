@@ -11,11 +11,12 @@ interface ReplayResult {
   matched: boolean;
   finalBidLevels: number;
   finalAskLevels: number;
+  viHalts: number;
 }
 
 /**
- * 이벤트 리플레이 패널. 버튼을 누르면 백엔드가 event_logs의 주문 입력을
- * 새 오더북에 가격-시간 우선으로 재생해 체결을 재구성하고, 원본과 대조한 결과를 보여준다.
+ * 이벤트 리플레이 패널. 버튼을 누르면 백엔드가 저널에 기록된 명령을 처음 상태부터
+ * 다시 실행해 체결·잔고·호가창을 재구성하고, DB에 저장된 값과 대조한 결과를 보여준다.
  */
 export function ReplayPanel() {
   const [result, setResult] = useState<ReplayResult | null>(null);
@@ -41,15 +42,15 @@ export function ReplayPanel() {
       </button>
       {result && (
         <div className="replay-result">
-          <div>입력 이벤트 <b>{result.inputEvents.toLocaleString()}</b>건 재생</div>
+          <div>기록된 명령 <b>{result.inputEvents.toLocaleString()}</b>건 재생{result.viHalts > 0 && <> (거래정지 <b>{result.viHalts}</b>회 포함)</>}</div>
           <div>
             재구성 체결 <b>{result.regeneratedExecutions.toLocaleString()}</b>건
-            {' / '}원본 <b>{result.recordedExecutions.toLocaleString()}</b>건
+            {' / '}저장된 체결 <b>{result.recordedExecutions.toLocaleString()}</b>건
           </div>
           <div className={result.matched ? 'replay-ok' : 'replay-diff'}>
             {result.matched
-              ? '✓ 원본과 일치 — 이벤트 로그만으로 체결을 결정적으로 복원'
-              : `△ 원본과 ${Math.abs(result.regeneratedExecutions - result.recordedExecutions)}건 차이 — VI 거래정지·윈도우 경계 효과로 일부 체결이 다르게 재구성됨`}
+              ? '✓ 체결·잔고·호가창이 모두 저장된 값과 일치'
+              : '△ 저장된 값과 다름 — 서버 로그를 확인하세요'}
           </div>
         </div>
       )}

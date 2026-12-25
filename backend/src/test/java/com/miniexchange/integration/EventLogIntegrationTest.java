@@ -5,6 +5,7 @@ import com.miniexchange.domain.EventLog.EventType;
 import com.miniexchange.domain.OrderSide;
 import com.miniexchange.domain.OrderType;
 import com.miniexchange.repository.EventLogRepository;
+import com.miniexchange.service.AccountService;
 import com.miniexchange.service.OrderService;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -20,12 +21,13 @@ import static java.util.concurrent.TimeUnit.SECONDS;
 /**
  * 통합 테스트: 주문 제출 → 체결 → event_logs 테이블에 실제로 기록되는지 DB에서 직접 확인.
  * - simulator.enabled=false (test resources) 이므로 이 테스트가 만든 이벤트만 존재
- * - 비동기 저장(@Async persistExecutor)이므로 Awaitility로 폴링
+ * - 비동기 저장(Projector)이므로 Awaitility로 폴링
  */
 @SpringBootTest
 class EventLogIntegrationTest {
 
     @Autowired OrderService orderService;
+    @Autowired AccountService accountService;
     @Autowired EventLogRepository eventLogRepository;
 
     @Test
@@ -33,9 +35,10 @@ class EventLogIntegrationTest {
         eventLogRepository.deleteAll();
         LocalDateTime testStart = LocalDateTime.now();
 
+        long account = accountService.open(null).id();
         // SELL 5개 → BUY 5개 (가격 교차 → 체결 발생)
-        orderService.submitOrder(OrderSide.SELL, OrderType.LIMIT, 50_000L, 5L);
-        orderService.submitOrder(OrderSide.BUY, OrderType.LIMIT, 50_000L, 5L);
+        orderService.submitOrder(account, OrderSide.SELL, OrderType.LIMIT, 50_000L, 5L);
+        orderService.submitOrder(account, OrderSide.BUY, OrderType.LIMIT, 50_000L, 5L);
 
         // 비동기 persist 완료 대기: EXECUTION 이벤트가 DB에 나타날 때까지
         await().atMost(5, SECONDS).until(() ->

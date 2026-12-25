@@ -2,6 +2,7 @@ package com.miniexchange.api;
 
 import com.miniexchange.api.dto.MetricsResponse;
 import com.miniexchange.engine.MatchingEngine;
+import com.miniexchange.service.Exchange;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.CrossOrigin;
@@ -14,6 +15,7 @@ import org.springframework.web.bind.annotation.RestController;
 public class MetricsController {
 
     private final MatchingEngine matchingEngine;
+    private final Exchange exchange;
 
     @GetMapping("/metrics")
     public ResponseEntity<MetricsResponse> getMetrics() {
@@ -21,7 +23,12 @@ public class MetricsController {
                 matchingEngine.lastLatencyUs(),
                 matchingEngine.avgLatencyUs(),
                 matchingEngine.tps(),
-                matchingEngine.openOrderCount()
+                matchingEngine.openOrderCount(),
+                matchingEngine.accepting(),
+                matchingEngine.queueDepth(),
+                exchange.projector().lag(),
+                matchingEngine.overloadedCount(),
+                matchingEngine.lastAuditAt()
         ));
     }
 }
