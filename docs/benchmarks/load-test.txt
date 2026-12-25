@@ -1,0 +1,25 @@
+2026-12-25, 4코어 클라우드 컨테이너, Java 21, PostgreSQL. 부하 발생기·서버·DB가 같은 기계에 있음.
+java tools/LoadTest.java --seconds 8 --clients 1,32,128 (매번 빈 DB, 서버 새로 시작, 시뮬레이터 끔, 두 버전 번갈아 실행)
+rate는 초당 성공 건수, p50과 p99는 ms
+
+이전 (42b1d60)
+1회 clients=1 ok=1956 rate=244 p50=3.1 p99=13.8 failures={}
+1회 clients=32 ok=7867 rate=983 p50=14.4 p99=56.3 failures={500=4900}
+1회 clients=128 ok=831 rate=103 p50=53.6 p99=381.5 failures={500=11191}
+2회 clients=1 ok=2038 rate=254 p50=2.9 p99=12.9 failures={}
+2회 clients=32 ok=8222 rate=1027 p50=14.3 p99=52.9 failures={500=5038}
+2회 clients=128 ok=900 rate=112 p50=53.1 p99=291.3 failures={500=11975}
+3회 clients=1 ok=2453 rate=306 p50=2.4 p99=12.4 failures={}
+3회 clients=32 ok=8630 rate=1078 p50=13.5 p99=46.3 failures={500=5339}
+3회 clients=128 ok=1021 rate=127 p50=40.3 p99=318.9 failures={500=13012}
+
+이후
+1회 clients=1 ok=3022 rate=377 p50=2.1 p99=8.6 failures={}
+1회 clients=32 ok=31058 rate=3882 p50=7.5 p99=21.3 failures={}
+1회 clients=128 ok=71571 rate=8946 p50=13.0 p99=35.9 failures={}
+2회 clients=1 ok=3849 rate=481 p50=1.6 p99=7.4 failures={}
+2회 clients=32 ok=39559 rate=4944 p50=5.7 p99=19.3 failures={}
+2회 clients=128 ok=88885 rate=11110 p50=10.7 p99=28.5 failures={}
+3회 clients=1 ok=3232 rate=404 p50=1.9 p99=8.2 failures={}
+3회 clients=32 ok=28939 rate=3617 p50=8.0 p99=25.1 failures={}
+3회 clients=128 ok=69245 rate=8655 p50=13.3 p99=39.8 failures={}
