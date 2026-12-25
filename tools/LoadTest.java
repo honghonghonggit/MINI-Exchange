@@ -13,7 +13,7 @@ import java.util.regex.*;
  *
  * 각 클라이언트는 응답을 받아야 다음 주문을 낸다. 주문은 5만 원 ±200원의 지정가 매수·매도이고,
  * --cancel N 이면 N% 확률로 방금 낸 주문을 취소한다.
- * --acks 파일 을 주면 성공 응답을 받은 주문을 한 줄씩 적는다(강제 종료 시험용).
+ * --acks 파일 을 주면 성공 응답을 받은 주문과, 처리 여부를 알 수 없게 된 주문을 한 줄씩 적는다(장애 시험용).
  */
 public class LoadTest {
 
@@ -28,7 +28,7 @@ public class LoadTest {
         int seconds = Integer.parseInt(opt.get("--seconds")), cancel = Integer.parseInt(opt.get("--cancel"));
         HttpClient http = HttpClient.newBuilder().version(HttpClient.Version.HTTP_1_1).build();
         PrintWriter acks = opt.containsKey("--acks")
-                ? new PrintWriter(Files.newBufferedWriter(Path.of(opt.get("--acks")), StandardOpenOption.CREATE, StandardOpenOption.APPEND))
+                ? new PrintWriter(Files.newBufferedWriter(Path.of(opt.get("--acks")), StandardOpenOption.CREATE, StandardOpenOption.APPEND), true)
                 : null;
 
         // 계좌가 없던 이전 버전에는 /accounts가 없다. 그때는 accountId가 무시된다.
@@ -54,12 +54,16 @@ public class LoadTest {
                                     accounts.get(r.nextInt(accounts.size())), r.nextBoolean() ? "BUY" : "SELL",
                                     50_000 + (r.nextInt(21) - 10) * 20, 1 + r.nextInt(10));
                             long start = System.nanoTime();
+                            boolean accepted = false;
                             try {
                                 HttpResponse<String> res = send(http, "POST", url + "/orders", body);
                                 if (res.statusCode() != 201) {
                                     failures.merge("" + res.statusCode(), 1, Integer::sum);
+                                    if (res.statusCode() == 504) log(acks, "unknown 0 0");
+                                    if (res.statusCode() == 503) Thread.sleep(50); // 거절되면 잠시 쉬었다 다시 낸다
                                     continue;
                                 }
+                                accepted = true;
                                 latencies.add(System.nanoTime() - start);
                                 long id = find(ID, res.body());
                                 log(acks, "order " + id + " " + find(REMAINING, res.body()));
@@ -68,7 +72,10 @@ public class LoadTest {
                                 }
                             } catch (Exception e) {
                                 failures.merge(e.getClass().getSimpleName(), 1, Integer::sum);
-                                if (acks != null) return; // 강제 종료 시험: 서버가 죽었으니 끝낸다
+                                if (acks != null) { // 장애 시험: 서버가 죽었으니 끝낸다
+                                    if (!accepted) log(acks, "unknown 0 0");
+                                    return;
+                                }
                             }
                         }
                     });
