@@ -1,0 +1,88 @@
+2026-12-25, 4코어 클라우드 컨테이너, Java 21, PostgreSQL. 서버는 코어 2개, 봇과 DB는 나머지 2개에 고정.
+java tools/Bots.java --bots 5000 --rates 4000,8000,12000,16000,20000,25000,30000 --seconds 6 --warmup 25 [--via session]
+매번 빈 DB, 서버 새로 시작, 시뮬레이터 끔, 서버 메모리 2GB, 두 방식을 번갈아 실행.
+마지막 확인에서 전 구간을 재생하려고 EXCHANGE_SEGMENTRECORDS=5000000 으로 실행.
+
+offered 보내기로 한 초당 요청 수(주문 + 취소), done 초당 처리 수, p50·p99·max 보내기로 한 시각부터 응답까지(503 제외)
+other 503은 과부하 거절, not-sent는 봇이 앞 응답을 기다리느라 제한 시간 안에 보내지 못한 요청
+before http = 3e9fe76의 HTTP API, after session = 주문 전용 연결
+각 실행 끝의 값: 봇이 성공 응답을 받은 수, /metrics, /replay(기록된 명령 전부를 다시 실행해 DB와 비교), DB에 있는 접수 주문 수
+
+== before http #1
+투자자 5000명 준비됨
+offered=4000/s done=3993/s p50=4.4ms p99=29.5ms max=56.8ms other={}
+offered=8000/s done=8178/s p50=19.2ms p99=110.5ms max=264.7ms other={}
+offered=12000/s done=12055/s p50=7.6ms p99=45.6ms max=119.4ms other={}
+offered=16000/s done=14446/s p50=304.5ms p99=1549.7ms max=2847.6ms other={}
+offered=20000/s done=18640/s p50=691.6ms p99=2510.0ms max=3918.5ms other={}
+offered=25000/s done=19331/s p50=1536.5ms p99=4623.8ms max=6934.2ms other={503=8025}
+offered=30000/s done=18071/s p50=3281.0ms p99=7572.8ms max=10044.4ms other={503=24104, not-sent=20646}
+acknowledged orders=627389 cancels=314173
+{"lastLatencyUs":1.557,"avgLatencyUs":4.4868516768064115,"tps":0.0,"openOrderCount":26889,"accepting":true,"queueDepth":0,"projectionLag":0,"overloadedCount":32129,"lastAuditAt":1798164605510}
+{"inputEvents":1100455,"regeneratedExecutions":241940,"regeneratedQuantity":463995,"recordedExecutions":241940,"recordedQuantity":463995,"matched":true,"finalBidLevels":19,"finalAskLevels":20,"viHalts":1}
+db orders accepted=627389
+== after session #1
+투자자 5000명 준비됨
+offered=4000/s done=3938/s p50=0.8ms p99=7.2ms max=28.2ms other={}
+offered=8000/s done=8034/s p50=0.8ms p99=23.8ms max=41.1ms other={}
+offered=12000/s done=11992/s p50=1.1ms p99=41.0ms max=83.5ms other={}
+offered=16000/s done=16042/s p50=1.6ms p99=29.4ms max=51.7ms other={}
+offered=20000/s done=20065/s p50=2.6ms p99=33.8ms max=78.0ms other={}
+offered=25000/s done=25050/s p50=6.4ms p99=87.7ms max=178.4ms other={}
+offered=30000/s done=20360/s p50=10.2ms p99=99.8ms max=219.2ms other={503=58188}
+acknowledged orders=618329 cancels=330729
+{"lastLatencyUs":0.311,"avgLatencyUs":3.927246750326338,"tps":0.0,"openOrderCount":22553,"accepting":true,"queueDepth":0,"projectionLag":0,"overloadedCount":58188,"lastAuditAt":1798164726018}
+{"inputEvents":1093956,"regeneratedExecutions":223329,"regeneratedQuantity":422731,"recordedExecutions":223329,"recordedQuantity":422731,"matched":true,"finalBidLevels":14,"finalAskLevels":27,"viHalts":2}
+db orders accepted=618329
+== before http #2
+투자자 5000명 준비됨
+offered=4000/s done=3982/s p50=1.8ms p99=15.2ms max=32.8ms other={}
+offered=8000/s done=8069/s p50=2.6ms p99=27.5ms max=54.1ms other={}
+offered=12000/s done=11993/s p50=7.3ms p99=116.1ms max=288.0ms other={}
+offered=16000/s done=16062/s p50=10.5ms p99=107.1ms max=291.5ms other={}
+offered=20000/s done=19233/s p50=378.5ms p99=1538.5ms max=2565.5ms other={}
+offered=25000/s done=18316/s p50=1383.7ms p99=4593.9ms max=6409.9ms other={503=6089}
+offered=30000/s done=19904/s p50=2673.7ms p99=6872.7ms max=27780.2ms other={503=13820, not-sent=10294}
+acknowledged orders=634920 cancels=339649
+{"lastLatencyUs":9.708,"avgLatencyUs":4.054719754025781,"tps":1858.8863013294815,"openOrderCount":18489,"accepting":true,"queueDepth":0,"projectionLag":0,"overloadedCount":19909,"lastAuditAt":1798164865994}
+{"inputEvents":1123695,"regeneratedExecutions":234087,"regeneratedQuantity":450274,"recordedExecutions":234087,"recordedQuantity":450274,"matched":true,"finalBidLevels":16,"finalAskLevels":25,"viHalts":2}
+db orders accepted=634920
+== after session #2
+투자자 5000명 준비됨
+offered=4000/s done=3932/s p50=0.9ms p99=9.1ms max=33.1ms other={}
+offered=8000/s done=8008/s p50=0.9ms p99=22.5ms max=53.5ms other={}
+offered=12000/s done=12013/s p50=2.4ms p99=46.2ms max=92.7ms other={}
+offered=16000/s done=16035/s p50=3.3ms p99=38.6ms max=75.8ms other={}
+offered=20000/s done=20013/s p50=4.2ms p99=45.1ms max=104.1ms other={}
+offered=25000/s done=24987/s p50=5.7ms p99=56.2ms max=91.5ms other={}
+offered=30000/s done=16056/s p50=19.1ms p99=149.0ms max=431.9ms other={503=84331}
+acknowledged orders=599575 cancels=335337
+{"lastLatencyUs":2.322,"avgLatencyUs":4.056306797194886,"tps":0.0,"openOrderCount":28154,"accepting":true,"queueDepth":0,"projectionLag":0,"overloadedCount":84331,"lastAuditAt":1798164991077}
+{"inputEvents":1067764,"regeneratedExecutions":199841,"regeneratedQuantity":384248,"recordedExecutions":199841,"recordedQuantity":384248,"matched":true,"finalBidLevels":16,"finalAskLevels":28,"viHalts":2}
+db orders accepted=599575
+== before http #3
+투자자 5000명 준비됨
+offered=4000/s done=3983/s p50=5.5ms p99=294.5ms max=497.1ms other={}
+offered=8000/s done=8000/s p50=7.2ms p99=55.0ms max=143.5ms other={}
+offered=12000/s done=11949/s p50=17.1ms p99=113.1ms max=249.9ms other={}
+offered=16000/s done=16099/s p50=35.9ms p99=125.6ms max=257.3ms other={}
+offered=20000/s done=15885/s p50=1266.3ms p99=3840.2ms max=5492.1ms other={}
+offered=25000/s done=16879/s p50=2792.6ms p99=6643.8ms max=9496.9ms other={503=7356, not-sent=5677}
+offered=30000/s done=17448/s p50=3817.6ms p99=7738.1ms max=10299.0ms other={503=15834, not-sent=30212}
+acknowledged orders=649651 cancels=263921
+{"lastLatencyUs":1.793,"avgLatencyUs":4.910007706286761,"tps":0.0,"openOrderCount":18237,"accepting":true,"queueDepth":0,"projectionLag":0,"overloadedCount":23190,"lastAuditAt":1798165121704}
+{"inputEvents":1093393,"regeneratedExecutions":306178,"regeneratedQuantity":558484,"recordedExecutions":306178,"recordedQuantity":558484,"matched":true,"finalBidLevels":16,"finalAskLevels":57,"viHalts":1}
+db orders accepted=649651
+== after session #3
+투자자 5000명 준비됨
+offered=4000/s done=3971/s p50=0.8ms p99=6.5ms max=22.7ms other={}
+offered=8000/s done=8039/s p50=0.8ms p99=13.9ms max=35.6ms other={}
+offered=12000/s done=11981/s p50=1.1ms p99=21.4ms max=52.0ms other={}
+offered=16000/s done=15988/s p50=1.3ms p99=23.7ms max=50.1ms other={}
+offered=20000/s done=20074/s p50=2.8ms p99=34.2ms max=60.9ms other={}
+offered=25000/s done=24998/s p50=5.2ms p99=80.0ms max=169.5ms other={}
+offered=30000/s done=20108/s p50=12.6ms p99=164.0ms max=379.4ms other={503=59860}
+acknowledged orders=635363 cancels=296065
+{"lastLatencyUs":0.96,"avgLatencyUs":3.6062352209421324,"tps":0.0,"openOrderCount":29142,"accepting":true,"queueDepth":0,"projectionLag":0,"overloadedCount":59860,"lastAuditAt":1798165240359}
+{"inputEvents":1092458,"regeneratedExecutions":260959,"regeneratedQuantity":492775,"recordedExecutions":260959,"recordedQuantity":492775,"matched":true,"finalBidLevels":18,"finalAskLevels":41,"viHalts":1}
+db orders accepted=635363

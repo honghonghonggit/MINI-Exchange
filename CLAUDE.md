@@ -39,6 +39,7 @@
 - POST /accounts, GET /accounts/{id}
 - POST /orders
 - DELETE /orders/{id}
+- WS /order-session (주문 전용 연결)
 - GET /orderbook
 - GET /trades
 - GET /metrics, GET /health

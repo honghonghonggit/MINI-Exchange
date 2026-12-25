@@ -37,15 +37,27 @@ public class OrderService {
      * 주문 원장에서 출처(예: 트레이더 유형)를 식별할 수 있게 한다.
      */
     public Order submitOrder(long accountId, OrderSide side, OrderType type, long price, long quantity, String tag) {
-        String clientOrderId = (tag == null ? "" : tag + "-") + UUID.randomUUID();
-        Outcome o = await(matchingEngine.submit(Command.submit(accountId, side, type, price, quantity, clientOrderId)));
+        Outcome o = await(submitAsync(accountId, side, type, price, quantity, tag));
         if (o.rejected()) throw new RejectedException(o.reject());
         return o.created();
     }
 
+    /**
+     * 기다리지 않고 접수만 한다. 결과가 나오면 매칭 스레드가 future를 완료하므로,
+     * 이어지는 작업에서 전송처럼 오래 걸릴 수 있는 일을 하면 거래 전체가 멈춘다.
+     */
+    public CompletableFuture<Outcome> submitAsync(long accountId, OrderSide side, OrderType type, long price, long quantity, String tag) {
+        String clientOrderId = (tag == null ? "" : tag + "-") + UUID.randomUUID();
+        return matchingEngine.submit(Command.submit(accountId, side, type, price, quantity, clientOrderId));
+    }
+
+    public CompletableFuture<Outcome> cancelAsync(long orderId) {
+        return matchingEngine.submit(Command.cancel(orderId));
+    }
+
     /** 미체결 상태가 아니면(이미 체결·취소됐거나 없는 주문) false. */
     public boolean cancelOrder(Long orderId) {
-        return !await(matchingEngine.submit(Command.cancel(orderId))).rejected();
+        return !await(cancelAsync(orderId)).rejected();
     }
 
     public OrderBookSnapshot getSnapshot() {
