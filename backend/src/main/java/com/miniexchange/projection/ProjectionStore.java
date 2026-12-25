@@ -43,6 +43,9 @@ public class ProjectionStore {
     /** @param previousOwner 직전에 DB를 맡았던 저널의 식별자. 처음이면 null */
     public record Bootstrap(CoreState state, long epoch, String previousOwner) {}
 
+    /** 저널 도입 이전 버전과 배포가 겹치는 동안 그쪽이 쓸 번호로 비워 두는 폭 */
+    static final long ID_GAP = 1_000_000;
+
     private final JdbcTemplate jdbc;
     private final ObjectMapper json;
     private final TransactionTemplate tx;
@@ -75,13 +78,14 @@ public class ProjectionStore {
 
     /**
      * 저널 도입 이전 버전이 남긴 DB를 이어받는다. 그때의 미체결 주문은 메모리 호가창과 함께 사라졌으므로
-     * 취소로 정리하고, 번호는 기존 최댓값 다음부터 쓴다.
+     * 취소로 정리한다. 무중단 배포에서는 이전 버전이 잠시 더 살아 같은 테이블에 계속 쓰므로,
+     * 번호를 바로 이어 쓰지 않고 ID_GAP만큼 건너뛰어 겹치지 않게 한다.
      */
     private void initialize() {
         int stale = jdbc.update("UPDATE orders SET status = 'CANCELLED' WHERE status IN ('OPEN', 'PARTIAL')");
         if (stale > 0) log.warn("이전 버전에서 호가창 없이 남은 미체결 주문 {}건을 취소로 정리", stale);
-        long nextOrder = jdbc.queryForObject("SELECT COALESCE(MAX(id), 0) + 1 FROM orders", Long.class);
-        long nextTrade = jdbc.queryForObject("SELECT COALESCE(MAX(id), 0) + 1 FROM executions", Long.class);
+        long nextOrder = jdbc.queryForObject("SELECT COALESCE(MAX(id) + ?, 0) + 1 FROM orders", Long.class, ID_GAP);
+        long nextTrade = jdbc.queryForObject("SELECT COALESCE(MAX(id) + ?, 0) + 1 FROM executions", Long.class, ID_GAP);
         jdbc.update("""
                 INSERT INTO engine_state (id, last_seq, last_ts, epoch, next_order_id, next_trade_id, next_account_id,
                     last_trade_price, issued_cash, issued_shares, vi_reference, vi_reference_ts, vi_halted, vi_halt_until)
@@ -104,8 +108,9 @@ public class ProjectionStore {
         List<AccountState> accounts = jdbc.query("SELECT * FROM accounts ORDER BY id", (r, n) ->
                 new AccountState(r.getLong("id"), r.getString("name"), r.getLong("cash"), r.getLong("reserved_cash"),
                         r.getLong("shares"), r.getLong("reserved_shares")));
-        List<CoreState.OpenOrder> orders = jdbc.query(
-                "SELECT * FROM orders WHERE status IN ('OPEN', 'PARTIAL') ORDER BY id", (r, n) ->
+        // 계좌가 없는 미체결은 이전 버전이 배포가 겹친 동안 쓴 것이라 이 거래소의 주문이 아니다.
+        List<CoreState.OpenOrder> orders = jdbc.query("""
+                SELECT * FROM orders WHERE status IN ('OPEN', 'PARTIAL') AND account_id IS NOT NULL ORDER BY id""", (r, n) ->
                 new CoreState.OpenOrder(r.getLong("id"), r.getLong("account_id"), r.getString("client_order_id"),
                         OrderSide.valueOf(r.getString("side")), r.getLong("price"),
                         r.getLong("quantity"), r.getLong("remaining_quantity"),

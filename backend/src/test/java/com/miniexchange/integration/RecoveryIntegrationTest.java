@@ -32,7 +32,7 @@ import static org.awaitility.Awaitility.await;
 /**
  * 강제 종료 뒤 복구를 실제 DB(H2)와 저널 파일로 확인한다.
  * "강제 종료"는 켜져 있는 서버의 저널 폴더를 그 순간 그대로 복사해, 복사본으로 새 서버를 띄우는 것으로 흉내 낸다.
- * (프로세스를 실제로 kill -9 하는 시험은 tools/crash-test.sh)
+ * (프로세스를 실제로 kill -9 하는 시험은 tools/crash_test.py)
  */
 @SpringBootTest(properties = "spring.datasource.url=jdbc:h2:mem:recovery;DB_CLOSE_DELAY=-1;MODE=PostgreSQL")
 class RecoveryIntegrationTest {
@@ -189,13 +189,24 @@ class RecoveryIntegrationTest {
     }
 
     @Test
-    void 저널_도입_이전_DB는_남은_미체결을_정리하고_번호를_이어_쓴다() throws Exception {
+    void 저널_도입_이전_버전과_배포가_겹쳐도_번호와_호가창이_섞이지_않는다() throws Exception {
+        insertByOldVersion(41);
+        Exchange e = start(temp.resolve("a"));
+        assertThat(jdbc.queryForObject("SELECT status FROM orders WHERE id = 41", String.class)).isEqualTo("CANCELLED");
+
+        insertByOldVersion(42); // 새 서버가 뜬 뒤에도 아직 꺼지지 않은 이전 버전이 쓴 주문
+        submitAll(e, List.of(Command.openAccount("a", 1_000_000, 0)));
+        long id = e.engine().submit(Commands.buy(1, 50_000, 1)).get(5, SECONDS).created().getId();
+        assertThat(id).isGreaterThan(1_000_000);
+        drain(e);
+
+        CoreState next = start(temp.resolve("b")).recovered();
+        assertThat(next.openOrders()).extracting(CoreState.OpenOrder::id).containsExactly(id);
+    }
+
+    private void insertByOldVersion(long id) {
         jdbc.update("""
                 INSERT INTO orders (id, client_order_id, side, type, price, quantity, remaining_quantity, status, created_at, updated_at)
-                VALUES (41, 'old', 'BUY', 'LIMIT', 1, 1, 1, 'OPEN', now(), now())""");
-        Exchange e = start(temp.resolve("a"));
-        submitAll(e, List.of(Command.openAccount("a", 1_000_000, 0)));
-        assertThat(e.engine().submit(Commands.buy(1, 50_000, 1)).get(5, SECONDS).created().getId()).isEqualTo(42);
-        assertThat(jdbc.queryForObject("SELECT status FROM orders WHERE id = 41", String.class)).isEqualTo("CANCELLED");
+                VALUES (?, ?, 'BUY', 'LIMIT', 1, 1, 1, 'OPEN', now(), now())""", id, "old-" + id);
     }
 }
