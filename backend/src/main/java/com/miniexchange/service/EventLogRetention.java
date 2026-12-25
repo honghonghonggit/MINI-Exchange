@@ -6,7 +6,6 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.scheduling.annotation.EnableScheduling;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
-import org.springframework.transaction.annotation.Transactional;
 
 /**
  * event_logs 보존정책.
@@ -22,17 +21,22 @@ import org.springframework.transaction.annotation.Transactional;
 public class EventLogRetention {
 
     private static final long MAX_EVENTS = 50_000L; // 유지할 최근 이벤트 수
+    /** 한 번에 지우는 양. 부하가 몰린 뒤 수백만 건을 한 문장으로 지우면 통신 시간 제한에 걸려 영영 못 지운다. */
+    private static final long CHUNK = 100_000L;
 
     private final EventLogRepository eventLogRepository;
 
     @Scheduled(fixedDelay = 60_000L)
-    @Transactional
     public void prune() {
         Long maxId = eventLogRepository.maxId();
         if (maxId == null) return;
         long minKeep = maxId - MAX_EVENTS;
         if (minKeep <= 0) return;
-        int deleted = eventLogRepository.deleteByIdLessThan(minKeep);
+        int deleted = 0;
+        for (long id = eventLogRepository.minId(); id < minKeep; ) {
+            id = Math.min(id + CHUNK, minKeep);
+            deleted += eventLogRepository.deleteByIdLessThan(id);
+        }
         if (deleted > 0) {
             log.info("event_logs 보존정리: {}건 삭제 (id < {}, 최근 {}건 유지)", deleted, minKeep, MAX_EVENTS);
         }

@@ -8,6 +8,7 @@ import com.miniexchange.domain.OrderSide;
 import com.miniexchange.domain.OrderStatus;
 import com.miniexchange.engine.*;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.jdbc.core.ConnectionCallback;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Repository;
 import org.springframework.transaction.PlatformTransactionManager;
@@ -50,6 +51,10 @@ public class ProjectionStore {
     private final ObjectMapper json;
     private final TransactionTemplate tx;
     private final TransactionTemplate snapshotTx;
+    private final boolean postgres;
+
+    /** 진행 중이거나 마지막으로 실패한 반영을 맡은 DB 연결의 번호. 모르면 0. 반영 스레드만 쓴다 */
+    private int writerPid;
 
     public ProjectionStore(JdbcTemplate jdbc, ObjectMapper json, PlatformTransactionManager tm) {
         this.jdbc = jdbc;
@@ -58,6 +63,7 @@ public class ProjectionStore {
         this.snapshotTx = new TransactionTemplate(tm);
         this.snapshotTx.setIsolationLevel(TransactionDefinition.ISOLATION_REPEATABLE_READ);
         this.snapshotTx.setReadOnly(true);
+        this.postgres = "PostgreSQL".equals(jdbc.execute((ConnectionCallback<String>) c -> c.getMetaData().getDatabaseProductName()));
     }
 
     // --- 시작 ---
@@ -65,6 +71,7 @@ public class ProjectionStore {
     /** 이 서버를 DB의 새 주인으로 등록하고 저장된 상태를 읽는다. */
     public Bootstrap takeOver(String owner) {
         dropOldEnumChecks();
+        evictPreviousServer();
         return tx.execute(status -> {
             if (jdbc.queryForObject("SELECT count(*) FROM engine_state", Long.class) == 0) initialize();
             // 먼저 epoch를 올려 행을 잠근다. 이전 서버의 진행 중인 반영이 끝난 뒤의 상태를 읽게 된다.
@@ -94,8 +101,15 @@ public class ProjectionStore {
 
     /** Hibernate가 만든 enum CHECK 제약은 값이 늘어도 갱신되지 않아 새 상태(REJECTED 등) 저장을 막는다. */
     private void dropOldEnumChecks() {
-        jdbc.execute("ALTER TABLE orders DROP CONSTRAINT IF EXISTS orders_status_check");
-        jdbc.execute("ALTER TABLE event_logs DROP CONSTRAINT IF EXISTS event_logs_event_type_check");
+        dropConstraint("orders", "orders_status_check");
+        dropConstraint("event_logs", "event_logs_event_type_check");
+    }
+
+    /** 테이블 변경은 조회 하나만 붙들고 있어도 막히므로, 제약이 실제로 있을 때(업그레이드 뒤 첫 시작)만 한다. */
+    private void dropConstraint(String table, String name) {
+        Long found = jdbc.queryForObject(
+                "SELECT count(*) FROM information_schema.table_constraints WHERE lower(constraint_name) = ?", Long.class, name);
+        if (found > 0) jdbc.execute("ALTER TABLE " + table + " DROP CONSTRAINT IF EXISTS " + name);
     }
 
     private CoreState load() {
@@ -137,15 +151,52 @@ public class ProjectionStore {
 
     /** 이어지는 명령 묶음의 결과를 한 트랜잭션으로 반영한다. */
     public void apply(List<Outcome> batch, long epoch) {
+        writerPid = 0;
         long before = batch.get(0).scalars().seq() - 1;
         CoreState.Scalars last = batch.get(batch.size() - 1).scalars();
         tx.executeWithoutResult(status -> {
+            // 테이블이 작을 때 맺은 연결은 외래 키 검사를 전체 조회로 계획하고 그 계획을 계속 쓴다. 주문이 쌓이면
+            // 체결 저장이 수백 배 느려지므로, 모두 번호로 찾는 이 트랜잭션에서는 전체 조회를 고르지 못하게 한다.
+            if (postgres) writerPid = jdbc.queryForObject(
+                    "SELECT pg_backend_pid(), set_config('enable_seqscan', 'off', true)", (r, n) -> r.getInt(1));
             if (!advance(last, before, epoch)) return; // 지난 시도에서 이미 커밋됨
             writeOrders(batch);
             writeTrades(batch);
             writeAccounts(batch);
             writeEvents(batch);
         });
+    }
+
+    /*
+     * 통신이 신호 없이 끊기면 DB는 그 사실을 몰라, 반쯤 받은 트랜잭션을 engine_state 잠금과 함께 붙들고 있다.
+     * 그러면 재시도도 재시작한 서버도 끝없이 막히므로 그 연결을 DB에서 끊는다. 끊긴 트랜잭션은 되돌려진다.
+     */
+
+    /** DB를 이어받기 전에 부른다. 아직 살아 있는 서버의 연결이었다면 그 서버는 epoch가 바뀐 것을 보고 멈춘다. */
+    private void evictPreviousServer() {
+        for (int pid : writersHoldingLock()) terminate(pid);
+    }
+
+    /**
+     * 반영을 다시 시도하기 전에 부른다. 앞 시도가 쓰던 연결만 끊는다.
+     * 잠금을 쥔 연결을 모두 끊으면, 배포가 겹쳤을 때 DB를 이어받는 중인 새 서버를 끊어 시작을 실패시킨다.
+     */
+    public void evictFailedWriter() {
+        if (writerPid != 0 && writersHoldingLock().contains(writerPid)) terminate(writerPid);
+    }
+
+    private List<Integer> writersHoldingLock() {
+        if (!postgres) return List.of();
+        // 찾기와 끊기를 한 문장에 넣으면 조건을 확인하는 순서가 정해져 있지 않아 자기 연결까지 끊을 수 있다.
+        return jdbc.queryForList("""
+                SELECT pid FROM pg_locks WHERE locktype = 'relation' AND mode = 'RowExclusiveLock'
+                  AND database = (SELECT oid FROM pg_database WHERE datname = current_database())
+                  AND relation = to_regclass('engine_state') AND pid <> pg_backend_pid()""", Integer.class);
+    }
+
+    private void terminate(int pid) {
+        jdbc.queryForObject("SELECT pg_terminate_backend(?)", Boolean.class, pid);
+        log.warn("DB 잠금을 쥔 채 남은 이전 연결을 끊음: pid {}", pid);
     }
 
     private boolean advance(CoreState.Scalars s, long before, long epoch) {

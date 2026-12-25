@@ -32,7 +32,7 @@ import static org.awaitility.Awaitility.await;
 /**
  * 강제 종료 뒤 복구를 실제 DB(H2)와 저널 파일로 확인한다.
  * "강제 종료"는 켜져 있는 서버의 저널 폴더를 그 순간 그대로 복사해, 복사본으로 새 서버를 띄우는 것으로 흉내 낸다.
- * (프로세스를 실제로 kill -9 하는 시험은 tools/crash_test.py)
+ * (프로세스를 실제로 kill -9 하는 시험은 tools/fault_test.py)
  */
 @SpringBootTest(properties = "spring.datasource.url=jdbc:h2:mem:recovery;DB_CLOSE_DELAY=-1;MODE=PostgreSQL")
 class RecoveryIntegrationTest {
