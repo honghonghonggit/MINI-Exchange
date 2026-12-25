@@ -126,7 +126,9 @@ public class Journal implements Closeable {
 
     // --- 읽기 (쓰는 중인 조각도 다른 스레드에서 읽을 수 있다) ---
 
-    public List<Segment> segments() throws IOException {
+    public List<Segment> segments() throws IOException { return segments(dir); }
+
+    public static List<Segment> segments(Path dir) throws IOException {
         try (Stream<Path> files = Files.list(dir)) {
             return files.filter(p -> p.getFileName().toString().endsWith(SUFFIX))
                     .sorted()

@@ -32,6 +32,7 @@
 | 계좌 | 주문할 때 돈과 주식을 묶고, 체결되면 맞바꿈. 총량이 변하지 않는지 계속 검사 |
 | 처리량 | 투자자 봇 5,000명이 초당 25,000건을 보낼 때 응답 시간 p99 80ms, 거절 0건([조건](#투자자-5000명-부하-시험)) |
 | 안정성 | 강제 종료 20회에서 접수한 주문 33,041건 모두 보존, DB가 끊겨도 거래 지속, 변동성완화장치 |
+| 시장감시 | 시세조종 봇을 섞어 돌린 거래 기록을 [Market-Surveillance](https://github.com/honghonghonggit/market-surveillance)가 읽어 조작을 탐지 |
 | 가상 투자자 | 노이즈, 모멘텀, 평균회귀, 대형 4종이 스스로 주문 |
 
 <sub>화면은 로컬에서 실행해(Java 21, H2, 시뮬레이터 기본 설정) 실제 속도로 녹화한 것입니다. 파란 설명 띠만 편집으로 넣었습니다.</sub>
@@ -285,6 +286,19 @@ DB가 꺼지면 연결이 끊겼다는 오류가 바로 온다. 어려운 쪽은
 
 </details>
 
+<details>
+<summary><b>13. 시장감시와 연결: 거래 기록은 저널에서 뽑는다</b></summary>
+
+이 거래소에서 시세조종 봇을 돌리고, 그 거래 기록을 별도 프로젝트인 [Market-Surveillance](https://github.com/honghonghonggit/market-surveillance)가 읽어 조작을 찾아낸다. 두 저장소는 파일 하나로만 이어진다.
+
+- **조작 봇**(`tools/MarketAbuse.java`): 스푸핑, 레이어링, 워시트레이딩(혼자 하는 것과 두 계좌가 짠 것)을 보통 투자자들 사이에 섞는다. 조작 계좌도 평소에는 보통 투자자처럼 거래한다. 조작이 아닌데 비슷해 보이는 시장조성 봇도 함께 넣는다.
+- **내보내기**(`EventExport`): DB가 아니라 저널을 다시 실행해 주문·체결·취소를 순서와 시각까지 뽑는다. DB에는 취소 이력이 따로 없고 이벤트 로그는 최근 것만 남기 때문이다. 내보낸 파일만으로 미체결 주문을 다시 만들면 거래소의 실제 상태와 같다는 것을 테스트로 확인한다.
+- **정답은 따로**: 어떤 주문이 조작이었는지는 봇이 자기 파일에만 적는다. 거래소 기록에는 들어가지 않는다.
+- **API로 열지 않은 이유**: 계좌별 거래 내역은 아무나 볼 자료가 아니다. 저널 파일을 가진 쪽만 뽑을 수 있다.
+- **결과**: 조작 80건 중 기존 규칙은 0건을 찾았고, 원인에 맞춰 고친 뒤 65건을 찾았다([자세한 내용](https://github.com/honghonghonggit/market-surveillance#직접-만든-거래소의-거래로도-검증했습니다)).
+
+</details>
+
 ## 성능 테스트 결과
 
 ### 고치기 전과 후
@@ -433,6 +447,21 @@ cd backend
 java tools/LoadTest.java --url http://localhost:8080 --clients 1,32,128
 java tools/Bots.java --url http://localhost:8080 --bots 5000 --rates 4000,12000,20000 --via session
 python tools/fault_test.py --jar backend/build/libs/mini-exchange-0.0.1-SNAPSHOT.jar --db postgresql://postgres@localhost:5432/faulttest
+```
+
+시세조종 봇을 섞어 돌리고 거래 기록을 뽑으려면(터미널 3개, DB 없이 가능):
+
+```bash
+# 1) 저널을 지우지 않게 해서 서버를 켠다
+cd backend
+SIMULATOR_ENABLED=false EXCHANGE_JOURNALDIR=./data/abuse EXCHANGE_KEEPSEGMENTS=1000 ./gradlew bootRun
+# 2) 보통 투자자 300명
+java tools/Bots.java --bots 300 --rates 150 --seconds 600 --sizes wide
+# 3) 조작 봇과 시장조성 봇. 정답은 run-labels.csv, run-accounts.csv에 남는다
+java tools/MarketAbuse.java --seconds 590 --out run
+# 끝나면 서버를 끄고 거래 기록을 CSV로
+cd backend
+./gradlew exportEvents --args="data/abuse ../run-events.csv"
 ```
 
 > **Note:** 시뮬레이터가 자동으로 4종 트레이더(노이즈·모멘텀·평균회귀·대형)의 주문을 500ms 간격으로 생성합니다.  

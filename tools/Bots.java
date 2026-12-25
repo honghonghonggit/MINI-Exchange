@@ -18,6 +18,7 @@ import java.util.regex.*;
  *   실제보다 좋게 나오기 때문이다(coordinated omission).
  * - 막 켜진 서버는 JIT 컴파일이 CPU를 거의 다 쓰므로, 첫 주문량으로 --warmup 초 동안 돌린 뒤부터 잰다.
  * - --via session 이면 주문마다 HTTP 요청을 보내는 대신 /order-session 연결을 유지한 채 주고받는다.
+ * - --sizes wide 면 지정가 수량이 1~5주로 고르지 않고, 대부분 작지만 가끔 수십 주가 나온다(MarketAbuse.java와 함께 쓸 때).
  * - 같은 --seed 면 봇들이 요청을 보낼 시각과 성향이 같다.
  */
 public class Bots {
@@ -37,6 +38,7 @@ public class Bots {
     static volatile long stepStart, measureFrom, stepEnd; // System.nanoTime 기준
     static volatile double perBotRate;
     static volatile Stats stats;
+    static boolean wideSizes;
 
     static class Stats {
         final AtomicInteger orders = new AtomicInteger(), cancels = new AtomicInteger();
@@ -48,10 +50,12 @@ public class Bots {
     public static void main(String[] args) throws Exception {
         Map<String, String> opt = new HashMap<>(Map.of("--url", "http://localhost:8080", "--bots", "5000",
                 "--rates", "1000,2000,4000", "--seconds", "15", "--warmup", "30", "--seed", "1", "--via", "http"));
+        opt.put("--sizes", "narrow");
         for (int i = 0; i + 1 < args.length; i += 2) opt.put(args[i], args[i + 1]);
         URI url = URI.create(opt.get("--url"));
         int seconds = Integer.parseInt(opt.get("--seconds")), count = Integer.parseInt(opt.get("--bots"));
         long seed = Long.parseLong(opt.get("--seed"));
+        wideSizes = opt.get("--sizes").equals("wide");
 
         List<Bot> bots = new ArrayList<>();
         for (int i = 0; i < count; i++) bots.add(new Bot(i, url, seed, opt.get("--via").equals("session")));
@@ -229,12 +233,17 @@ public class Bots {
                 }
                 case REVERT -> {
                     long gap = m.mid() - m.average;
-                    if (Math.abs(gap) >= 2 * TICK) return json(gap < 0, "LIMIT", m.mid(), 1 + rng.nextInt(5));
+                    if (Math.abs(gap) >= 2 * TICK) return json(gap < 0, "LIMIT", m.mid(), size());
                 }
                 case NOISE -> { }
             }
             long away = (rng.nextInt(20) - 1) * TICK; // 가끔은 반대편 호가를 넘겨 바로 체결된다
-            return json(buy, "LIMIT", buy ? m.reference - away : m.reference + away, 1 + rng.nextInt(5));
+            return json(buy, "LIMIT", buy ? m.reference - away : m.reference + away, size());
+        }
+
+        /** wide는 10주 이상이 약 6%, 50주 이상이 약 1%다. */
+        int size() {
+            return wideSizes ? (int) Math.min(100, Math.pow(1 - rng.nextDouble(), -1 / 1.2)) : 1 + rng.nextInt(5);
         }
 
         String json(boolean buy, String type, long price, int quantity) {
