@@ -9,7 +9,8 @@ function fmt(n: number) {
 }
 
 function AskRows({ levels }: { levels: PriceLevel[] }) {
-  const rows = [...levels].sort((a, b) => b.price - a.price).slice(0, MAX_LEVELS);
+  // 비싼 것부터 정렬했으므로 현재가에 가까운 호가는 뒤쪽이다
+  const rows = [...levels].sort((a, b) => b.price - a.price).slice(-MAX_LEVELS);
   return (
     <>
       {rows.map((l) => (
