@@ -1,22 +1,30 @@
 package com.miniexchange.simulator;
 
 import com.miniexchange.domain.Order;
+import com.miniexchange.domain.OrderSide;
 import com.miniexchange.domain.OrderType;
+import com.miniexchange.engine.AccountState;
+import com.miniexchange.engine.CoreState;
 import com.miniexchange.engine.MatchingEngine;
 import com.miniexchange.engine.OrderBookSnapshot;
+import com.miniexchange.service.AccountService;
+import com.miniexchange.service.Exchange;
 import com.miniexchange.service.OrderService;
 import com.miniexchange.simulator.trader.*;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
-import org.springframework.scheduling.annotation.EnableScheduling;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 
 import java.util.ArrayDeque;
 import java.util.Deque;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Random;
+import java.util.Set;
 import java.util.random.RandomGenerator;
+import java.util.stream.Collectors;
 
 /**
  * 다중 전략 가상 주문 생성기.
@@ -30,7 +38,6 @@ import java.util.random.RandomGenerator;
  */
 @Slf4j
 @Component
-@EnableScheduling
 @ConditionalOnProperty(name = "simulator.enabled", havingValue = "true", matchIfMissing = true)
 public class OrderSimulator {
 
@@ -41,8 +48,13 @@ public class OrderSimulator {
     private static final int MAX_OPEN_ORDERS = 60;      // 오더북을 얇게 유지(메모리·변동성)
     private static final int MAX_CANCELS_PER_TICK = 20;
 
+    /** 봇 계좌에 주는 가상 자산. 며칠 돌아도 한쪽이 바닥나 데모가 멈추지 않을 만큼 넉넉하게 준다. */
+    private static final long BOT_CASH   = 1_000_000_000_000L;
+    private static final long BOT_SHARES = 10_000_000L;
+
     private final OrderService orderService;
     private final MatchingEngine engine;
+    private final AccountService accountService;
     private final RandomGenerator rng = new Random();
 
     private final List<Trader> traders = List.of(
@@ -59,13 +71,33 @@ public class OrderSimulator {
     private final Deque<Long> liveOrderIds = new ArrayDeque<>(); // 만료 취소용 안착 주문 id
     private long referencePrice = BASE_PRICE;
 
-    public OrderSimulator(OrderService orderService, MatchingEngine engine) {
+    private final Map<String, Long> accountIds = new HashMap<>(); // 트레이더 태그 → 계좌
+
+    public OrderSimulator(OrderService orderService, Exchange exchange, AccountService accountService) {
         this.orderService = orderService;
-        this.engine = engine;
-        this.gateway = (side, type, price, qty, tag) -> {
-            Order o = orderService.submitOrder(side, type, price, qty, tag);
+        this.engine = exchange.engine();
+        this.accountService = accountService;
+        this.gateway = this::submit;
+        adoptRecoveredOrders(exchange.recovered());
+    }
+
+    /** 재시작 전에 봇이 내 둔 주문도 만료 대상에 넣는다. 안 그러면 되살아난 주문이 영원히 남는다. */
+    private void adoptRecoveredOrders(CoreState recovered) {
+        Set<Long> botIds = recovered.accounts().stream()
+                .filter(a -> a.name().startsWith("BOT-")).map(AccountState::id).collect(Collectors.toSet());
+        recovered.openOrders().stream().filter(o -> botIds.contains(o.accountId()))
+                .forEach(o -> liveOrderIds.addLast(o.id()));
+    }
+
+    private void submit(OrderSide side, OrderType type, long price, long qty, String tag) {
+        long account = accountIds.computeIfAbsent(tag,
+                t -> accountService.openOrGet("BOT-" + t, BOT_CASH, BOT_SHARES).id());
+        try {
+            Order o = orderService.submitOrder(account, side, type, price, qty, tag);
             if (type == OrderType.LIMIT) liveOrderIds.addLast(o.getId());
-        };
+        } catch (OrderService.RejectedException e) {
+            log.debug("{} 주문 거절: {}", tag, e.getMessage()); // 거래 정지 중 시장가 등 정상적인 거절
+        }
     }
 
     @Scheduled(fixedDelayString = "${simulator.interval-ms:500}")

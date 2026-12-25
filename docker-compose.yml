@@ -24,11 +24,15 @@ services:
     environment:
       SPRING_PROFILES_ACTIVE: prod
       DATABASE_URL: jdbc:postgresql://postgres:5432/miniexchange
-      DATABASE_USERNAME: miniexchange
-      DATABASE_PASSWORD: miniexchange
+      SPRING_DATASOURCE_USERNAME: miniexchange
+      SPRING_DATASOURCE_PASSWORD: miniexchange
+      JOURNAL_DIR: /journal
+    volumes:
+      - journal_data:/journal
     depends_on:
       postgres:
         condition: service_healthy
 
 volumes:
+  journal_data:
   postgres_data:

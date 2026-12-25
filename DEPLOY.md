@@ -39,7 +39,7 @@ Blueprint 없이 만들 때:
 
 **백엔드** (New → Web Service)
 - Runtime: Docker, Dockerfile Path: `backend/Dockerfile`, Docker Context: `backend`
-- Health Check Path: `/metrics`
+- Health Check Path: `/health`
 - 환경변수: `SPRING_PROFILES_ACTIVE=prod`, `DATABASE_URL=<Neon JDBC>`, `JAVA_OPTS=-XX:MaxRAMPercentage=75`
 
 **프론트엔드** (New → Static Site)
@@ -59,6 +59,7 @@ Blueprint 없이 만들 때:
 |------|------|-----------|------|
 | `SPRING_PROFILES_ACTIVE` | ✅ | `prod` | PostgreSQL 프로파일 활성화 |
 | `DATABASE_URL` | ✅ | `jdbc:postgresql://ep-xxx.neon.tech/neondb?user=OWNER&password=PW&sslmode=require` | **Neon 연결 문자열**(자격증명·sslmode 포함) |
+| `JOURNAL_DIR` | ⬜ | `/tmp/journal` | 주문 저널 폴더. 재시작해도 남는 디스크면 강제 종료에도 주문을 잃지 않는다. Render 무료 플랜은 디스크가 남지 않아, DB에 반영되기 전 주문(보통 1초 미만)은 잃을 수 있다 |
 | `JAVA_OPTS` | ⬜ | `-XX:MaxRAMPercentage=75` | 컨테이너 메모리에 맞춘 힙 옵션 |
 | `PORT` | (자동) | `10000` | Render가 자동 주입. 앱이 이 포트로 바인딩(`server.port`) |
 | `SPRING_DATASOURCE_USERNAME` | ⬜ | `OWNER` | URL에 자격증명을 안 넣을 때만 사용(대안) |
@@ -79,7 +80,7 @@ Blueprint 없이 만들 때:
 1. [ ] Neon 프로젝트/DB 생성 → JDBC 연결 문자열 확보
 2. [ ] GitHub에 푸시
 3. [ ] 백엔드 배포 (`DATABASE_URL`, `SPRING_PROFILES_ACTIVE=prod` 입력) → URL 확인
-4. [ ] `/metrics` 200 확인, 로그에 Hibernate `update`로 테이블 생성 확인
+4. [ ] `/health` 200 확인, 로그에 Hibernate `update`로 테이블 생성 확인
 5. [ ] 프론트 `VITE_API_BASE_URL`에 백엔드 URL 입력 → 프론트 재배포
 6. [ ] 프론트 접속 → 호가창/체결테이프/차트/메트릭이 실시간으로 도는지 확인
 

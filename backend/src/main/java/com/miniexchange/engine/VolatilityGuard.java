@@ -39,6 +39,14 @@ public class VolatilityGuard {
         return new VolatilityGuard(false, 0, 0, 0);
     }
 
+    /** 재시작·리플레이 때 저장된 상태로 되돌린다. */
+    void restore(long referencePrice, long lastRefUpdateMs, boolean halted, long haltUntil) {
+        this.referencePrice = referencePrice;
+        this.lastRefUpdateMs = lastRefUpdateMs;
+        this.halted = halted;
+        this.haltUntil = haltUntil;
+    }
+
     /** 이 가격에 체결되면 정지를 유발하는가? */
     public boolean wouldTrigger(long price) {
         if (!enabled || referencePrice <= 0) return false;
@@ -73,5 +81,6 @@ public class VolatilityGuard {
     public boolean halted()        { return halted; }
     public long haltUntil()        { return haltUntil; }
     public long referencePrice()   { return referencePrice; }
+    public long lastReferenceUpdate() { return lastRefUpdateMs; }
     public boolean enabled()       { return enabled; }
 }

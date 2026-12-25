@@ -14,13 +14,17 @@ services:
     plan: free
     dockerfilePath: ./backend/Dockerfile
     dockerContext: ./backend
-    healthCheckPath: /metrics    # 항상 200을 주는 가벼운 GET
+    healthCheckPath: /health     # 매칭이 멈추면 503
     envVars:
       - key: SPRING_PROFILES_ACTIVE
         value: prod
       # Neon JDBC 연결 문자열(자격증명 포함). 대시보드에서 직접 입력.
       - key: DATABASE_URL
         sync: false
+      # 무료 플랜은 재시작하면 디스크가 비워진다. 저널이 없어도 DB에 반영된 시점부터 이어지지만,
+      # 강제 종료 직전에 아직 반영되지 않은 주문은 잃을 수 있다. 유료 디스크를 붙이면 그 경로를 지정한다.
+      - key: JOURNAL_DIR
+        value: /tmp/journal
       # 컨테이너 메모리에 맞춘 힙 옵션(필요 시 조정)
       - key: JAVA_OPTS
         value: -XX:MaxRAMPercentage=75

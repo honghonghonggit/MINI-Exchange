@@ -24,7 +24,7 @@ public class OrderController {
 
     @PostMapping("/orders")
     public ResponseEntity<OrderResponse> submitOrder(@Valid @RequestBody OrderRequest req) {
-        var order = orderService.submitOrder(req.side(), req.type(), req.price(), req.quantity());
+        var order = orderService.submitOrder(req.accountId(), req.side(), req.type(), req.price(), req.quantity());
         return ResponseEntity.status(HttpStatus.CREATED).body(OrderResponse.from(order));
     }
 

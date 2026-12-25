@@ -29,16 +29,19 @@
 - 커밋 메시지에 "Co-Authored-By: Claude" 등 AI attribution을 넣지 않는다. (settings.json `includeCoAuthoredBy: false`)
 
 ## DB 스키마 (초안)
-- orders: id, client_order_id, side, price, quantity, remaining_quantity, type, status, created_at, updated_at
+- accounts: id, name, cash, reserved_cash, shares, reserved_shares
+- engine_state: 몇 번째 명령까지 DB에 반영했는지 (한 행, 다른 테이블과 같은 트랜잭션에서 갱신)
+- orders: id, account_id, client_order_id, side, price, quantity, remaining_quantity, type, status, created_at, updated_at
 - executions: id, buy_order_id(FK), sell_order_id(FK), price, quantity, executed_at
 - event_logs: id, event_type, payload(JSON), timestamp
 
 ## API 명세 (초안)
+- POST /accounts, GET /accounts/{id}
 - POST /orders
 - DELETE /orders/{id}
 - GET /orderbook
 - GET /trades
-- GET /metrics
+- GET /metrics, GET /health
 - GET /events (Phase2)
 
 ## 폴더 구조

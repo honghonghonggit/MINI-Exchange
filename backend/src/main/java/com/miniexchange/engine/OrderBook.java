@@ -58,10 +58,41 @@ public class OrderBook {
             Order taker = pollFirstResting(bids);
             all.addAll(matchLimit(taker));
             if (taker.getRemainingQuantity() > 0) {
-                enqueue(taker); // 더 이상 교차하지 않는 잔량 → 재안착
+                requeueFirst(taker); // 더 이상 교차하지 않는 잔량 → 원래 자리(맨 앞)로 재안착
             }
         }
         return all;
+    }
+
+    /** 맨 앞에서 꺼낸 주문의 잔량을 다시 맨 앞에 둔다. 뒤에 붙이면 먼저 낸 주문이 시간 우선순위를 잃는다. */
+    private void requeueFirst(Order order) {
+        bookFor(order.getSide())
+                .computeIfAbsent(order.getPrice(), k -> new ArrayDeque<>())
+                .addFirst(order);
+        orderIndex.put(order.getId(), order);
+    }
+
+    /** 시장가 매수 qty주가 지금 호가창에서 실제로 치를 금액. 매칭 직전에 같은 스레드에서 불러야 정확하다. */
+    public long marketBuyCost(long qty) {
+        long cost = 0;
+        for (Map.Entry<Long, ArrayDeque<Order>> level : asks.entrySet()) {
+            for (Order maker : level.getValue()) {
+                if (qty == 0) return cost;
+                long fill = Math.min(qty, maker.getRemainingQuantity());
+                cost = Math.addExact(cost, Math.multiplyExact(level.getKey(), fill));
+                qty -= fill;
+            }
+        }
+        return cost;
+    }
+
+    /** 호가창에 남아 있는 주문. 없으면 null. */
+    public Order find(Long orderId) {
+        return orderIndex.get(orderId);
+    }
+
+    public Collection<Order> openOrders() {
+        return Collections.unmodifiableCollection(orderIndex.values());
     }
 
     /** book의 최우선 레벨에서 선두 주문 하나를 꺼낸다(인덱스에서도 제거). */

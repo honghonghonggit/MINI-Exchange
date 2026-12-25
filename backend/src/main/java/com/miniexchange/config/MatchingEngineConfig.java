@@ -2,59 +2,70 @@ package com.miniexchange.config;
 
 import com.miniexchange.engine.MatchingEngine;
 import com.miniexchange.engine.VolatilityGuard;
-import com.miniexchange.service.EventLogService;
-import com.miniexchange.service.PersistService;
-import com.miniexchange.ws.OrderBookPublisher;
-import com.miniexchange.ws.TradePublisher;
-import com.miniexchange.ws.ViPublisher;
+import com.miniexchange.journal.Journal;
+import com.miniexchange.projection.ProjectionStore;
+import com.miniexchange.service.Exchange;
+import com.miniexchange.ws.MarketDataPublisher;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
-import org.springframework.scheduling.annotation.EnableAsync;
-import org.springframework.scheduling.concurrent.ThreadPoolTaskExecutor;
+import org.springframework.scheduling.annotation.EnableScheduling;
+import org.springframework.scheduling.annotation.Scheduled;
 
-/**
- * 설계 결정:
- *   - MatchingEngine 싱글턴 빈. 앱 생명주기와 함께 시작.
- *   - onOrderBookChanged: 오더북 변경 시마다 호출 → WS 브로드캐스트
- *   - onMatch: 체결 발생 시만 호출 → WS 체결 이벤트 + 비동기 DB persist + 이벤트 로그
- *   - 두 콜백 분리로 circular dependency 없음 (Publisher는 Engine에 의존하지 않음)
- *   - persistExecutor: core 1개로 Execution/EventLog 저장 순서 보장, 큐 10000으로 버스트 흡수
- */
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+
+/** 거래소 조립. 복구가 끝난 뒤에야 엔진 빈이 생기므로, 그 전에는 주문을 받을 수 없다. */
+@Slf4j
 @Configuration
-@EnableAsync
+@EnableScheduling
+@EnableConfigurationProperties(ExchangeProperties.class)
 public class MatchingEngineConfig {
 
-    @Bean
-    public MatchingEngine matchingEngine(OrderBookPublisher orderBookPublisher,
-                                         TradePublisher tradePublisher,
-                                         PersistService persistService,
-                                         EventLogService eventLogService,
-                                         ViPublisher viPublisher) {
-        // VI: 기준가 ±2.5% 이탈 체결 시 5초 정지, 기준가는 8초 간격 느린 앵커
-        VolatilityGuard guard = new VolatilityGuard(0.025, 5_000, 8_000);
-        return new MatchingEngine(
-                snapshot -> orderBookPublisher.broadcast(snapshot),
-                results -> {
-                    tradePublisher.broadcast(results);       // 즉시: WS 체결 이벤트
-                    persistService.save(results);            // 비동기: DB persist
-                    eventLogService.logExecutions(results);  // 비동기: 이벤트 로그
-                },
-                viState -> {
-                    viPublisher.broadcast(viState);          // 즉시: WS VI 상태
-                    eventLogService.logVi(viState);          // 비동기: 이벤트 로그
-                },
-                guard
-        );
+    /**
+     * VI: 기준가 ±2.5% 이탈 체결 시 5초 정지, 기준가는 8초 간격 느린 앵커.
+     * 이 값이 바뀌면 바뀌기 전 저널의 재생 결과가 달라진다. 정상 종료하면 DB 반영이 끝나 있어 복구에는 영향이 없다.
+     */
+    public static VolatilityGuard newGuard() {
+        return new VolatilityGuard(0.025, 5_000, 8_000);
     }
 
-    @Bean("persistExecutor")
-    public ThreadPoolTaskExecutor persistExecutor() {
-        ThreadPoolTaskExecutor executor = new ThreadPoolTaskExecutor();
-        executor.setCorePoolSize(1);
-        executor.setMaxPoolSize(2);
-        executor.setQueueCapacity(10_000);
-        executor.setThreadNamePrefix("persist-");
-        executor.initialize();
-        return executor;
+    @Bean(destroyMethod = "close")
+    public Exchange exchange(ExchangeProperties p, ProjectionStore store, MarketDataPublisher marketData) throws IOException {
+        Path dir = p.journalDir().isBlank() ? Files.createTempDirectory("mini-exchange-journal") : Path.of(p.journalDir());
+        log.info("저널 폴더: {}", dir.toAbsolutePath());
+        Journal journal = new Journal(dir);
+        try {
+            return new Exchange(journal, store, marketData, MatchingEngineConfig::newGuard,
+                    new MatchingEngine.Limits(p.queueCapacity(), p.maxLag(), p.segmentRecords(), p.keepSegments()));
+        } catch (IOException | RuntimeException e) {
+            journal.close();
+            throw e;
+        }
+    }
+
+    /** 종료 순서는 Exchange가 관리하므로 스프링이 엔진을 따로 끄지 않게 한다. */
+    @Bean(destroyMethod = "")
+    public MatchingEngine matchingEngine(Exchange exchange) {
+        return exchange.engine();
+    }
+
+    @Configuration
+    static class MarketDataSchedule {
+        private final ObjectProvider<MatchingEngine> engine;
+        private final MarketDataPublisher publisher;
+
+        MarketDataSchedule(ObjectProvider<MatchingEngine> engine, MarketDataPublisher publisher) {
+            this.engine = engine;
+            this.publisher = publisher;
+        }
+
+        @Scheduled(fixedDelay = 100)
+        void flush() {
+            engine.ifAvailable(e -> publisher.flush(e.snapshot()));
+        }
     }
 }

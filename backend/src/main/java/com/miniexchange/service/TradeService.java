@@ -14,7 +14,7 @@ public class TradeService {
     private final ExecutionRepository executionRepository;
 
     public List<TradeResponse> getRecentTrades() {
-        return executionRepository.findTop50ByOrderByExecutedAtDesc()
+        return executionRepository.findTop50ByOrderByIdDesc()
                 .stream()
                 .map(TradeResponse::from)
                 .toList();
