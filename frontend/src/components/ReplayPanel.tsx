@@ -26,7 +26,7 @@ export function ReplayPanel() {
     setLoading(true);
     try {
       const res = await fetch(`${API_BASE}/replay`);
-      setResult(await res.json());
+      setResult(res.ok ? await res.json() : null); // 오류 응답을 결과로 그리면 화면 전체가 깨진다
     } catch {
       setResult(null);
     } finally {

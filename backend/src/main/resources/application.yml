@@ -37,6 +37,9 @@ spring:
   config:
     activate:
       on-profile: prod
+  h2:
+    console:
+      enabled: false
   datasource:
     # DATABASE_URL 한 줄에 자격증명까지 포함된 Neon JDBC 연결 문자열을 받는다.
     #   예) jdbc:postgresql://ep-xxx.ap-southeast-1.aws.neon.tech/neondb?user=OWNER&password=PW&sslmode=require

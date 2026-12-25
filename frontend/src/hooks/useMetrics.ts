@@ -15,7 +15,7 @@ export function useMetrics() {
   useEffect(() => {
     const fetchMetrics = () => {
       fetch(`${API_BASE}/metrics`)
-        .then(r => r.json())
+        .then(r => (r.ok ? r.json() : Promise.reject(r.status)))
         .then(setMetrics)
         .catch(() => {});
     };

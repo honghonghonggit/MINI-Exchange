@@ -53,6 +53,9 @@ public class ProjectionStore {
     private final TransactionTemplate snapshotTx;
     private final boolean postgres;
 
+    /** 진행 중이거나 마지막으로 실패한 반영을 맡은 DB 연결의 번호. 모르면 0. 반영 스레드만 쓴다 */
+    private int writerPid;
+
     public ProjectionStore(JdbcTemplate jdbc, ObjectMapper json, PlatformTransactionManager tm) {
         this.jdbc = jdbc;
         this.json = json;
@@ -68,7 +71,7 @@ public class ProjectionStore {
     /** 이 서버를 DB의 새 주인으로 등록하고 저장된 상태를 읽는다. */
     public Bootstrap takeOver(String owner) {
         dropOldEnumChecks();
-        evictStuckWriters();
+        evictPreviousServer();
         return tx.execute(status -> {
             if (jdbc.queryForObject("SELECT count(*) FROM engine_state", Long.class) == 0) initialize();
             // 먼저 epoch를 올려 행을 잠근다. 이전 서버의 진행 중인 반영이 끝난 뒤의 상태를 읽게 된다.
@@ -148,12 +151,14 @@ public class ProjectionStore {
 
     /** 이어지는 명령 묶음의 결과를 한 트랜잭션으로 반영한다. */
     public void apply(List<Outcome> batch, long epoch) {
+        writerPid = 0;
         long before = batch.get(0).scalars().seq() - 1;
         CoreState.Scalars last = batch.get(batch.size() - 1).scalars();
         tx.executeWithoutResult(status -> {
             // 테이블이 작을 때 맺은 연결은 외래 키 검사를 전체 조회로 계획하고 그 계획을 계속 쓴다. 주문이 쌓이면
             // 체결 저장이 수백 배 느려지므로, 모두 번호로 찾는 이 트랜잭션에서는 전체 조회를 고르지 못하게 한다.
-            if (postgres) jdbc.execute("SET LOCAL enable_seqscan = off");
+            if (postgres) writerPid = jdbc.queryForObject(
+                    "SELECT pg_backend_pid(), set_config('enable_seqscan', 'off', true)", (r, n) -> r.getInt(1));
             if (!advance(last, before, epoch)) return; // 지난 시도에서 이미 커밋됨
             writeOrders(batch);
             writeTrades(batch);
@@ -162,24 +167,36 @@ public class ProjectionStore {
         });
     }
 
-    /**
-     * 멈춘 채 engine_state 잠금을 쥐고 있는 다른 연결을 끊는다. 반영을 다시 시도하기 전과 DB를 이어받기 전에 부른다.
-     *
-     * 통신이 신호 없이 끊기면 DB는 그 사실을 몰라, 반쯤 받은 트랜잭션을 잠금과 함께 붙들고 있다. 그러면 재시도도
-     * 재시작한 서버도 끝없이 막힌다. 끊긴 트랜잭션은 되돌려지고, 아직 살아 있던 서버의 것이었다면 그 서버는
-     * 다시 시도하다가 epoch가 바뀐 것을 보고 멈추므로 잘못 끊어도 데이터가 어긋나지 않는다.
+    /*
+     * 통신이 신호 없이 끊기면 DB는 그 사실을 몰라, 반쯤 받은 트랜잭션을 engine_state 잠금과 함께 붙들고 있다.
+     * 그러면 재시도도 재시작한 서버도 끝없이 막히므로 그 연결을 DB에서 끊는다. 끊긴 트랜잭션은 되돌려진다.
      */
-    public void evictStuckWriters() {
-        if (!postgres) return;
+
+    /** DB를 이어받기 전에 부른다. 아직 살아 있는 서버의 연결이었다면 그 서버는 epoch가 바뀐 것을 보고 멈춘다. */
+    private void evictPreviousServer() {
+        for (int pid : writersHoldingLock()) terminate(pid);
+    }
+
+    /**
+     * 반영을 다시 시도하기 전에 부른다. 앞 시도가 쓰던 연결만 끊는다.
+     * 잠금을 쥔 연결을 모두 끊으면, 배포가 겹쳤을 때 DB를 이어받는 중인 새 서버를 끊어 시작을 실패시킨다.
+     */
+    public void evictFailedWriter() {
+        if (writerPid != 0 && writersHoldingLock().contains(writerPid)) terminate(writerPid);
+    }
+
+    private List<Integer> writersHoldingLock() {
+        if (!postgres) return List.of();
         // 찾기와 끊기를 한 문장에 넣으면 조건을 확인하는 순서가 정해져 있지 않아 자기 연결까지 끊을 수 있다.
-        List<Integer> stuck = jdbc.queryForList("""
+        return jdbc.queryForList("""
                 SELECT pid FROM pg_locks WHERE locktype = 'relation' AND mode = 'RowExclusiveLock'
                   AND database = (SELECT oid FROM pg_database WHERE datname = current_database())
                   AND relation = to_regclass('engine_state') AND pid <> pg_backend_pid()""", Integer.class);
-        for (int pid : stuck) {
-            jdbc.queryForObject("SELECT pg_terminate_backend(?)", Boolean.class, pid);
-            log.warn("DB 잠금을 쥔 채 멈춘 이전 연결을 끊음: pid {}", pid);
-        }
+    }
+
+    private void terminate(int pid) {
+        jdbc.queryForObject("SELECT pg_terminate_backend(?)", Boolean.class, pid);
+        log.warn("DB 잠금을 쥔 채 남은 이전 연결을 끊음: pid {}", pid);
     }
 
     private boolean advance(CoreState.Scalars s, long before, long epoch) {
