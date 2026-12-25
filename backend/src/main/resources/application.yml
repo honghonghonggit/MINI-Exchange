@@ -47,7 +47,11 @@ spring:
       # Neon free는 동시 연결 수가 제한적이라 풀을 작게 유지한다.
       maximum-pool-size: 5
       minimum-idle: 1
+      # DB가 끊겼을 때 조회 요청이 기본값(30초)씩 줄을 서면 요청 스레드가 바닥나 주문까지 막힌다.
+      connection-timeout: 3000
       data-source-properties:
+        connectTimeout: 5             # 초
+        socketTimeout: 20             # 초. 없으면 답이 오지 않는 연결을 끝없이 기다린다
         reWriteBatchedInserts: true   # 묶음 INSERT를 여러 행짜리 한 문장으로 합쳐 보낸다
   jpa:
     hibernate:

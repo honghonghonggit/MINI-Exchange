@@ -90,8 +90,9 @@ public class Projector {
     }
 
     private void applyUntilDone(List<Outcome> batch) throws InterruptedException {
-        while (true) {
+        for (boolean retry = false; ; retry = true) {
             try {
+                if (retry) store.evictStuckWriters(); // 앞 시도가 DB에 잠금을 남긴 채 끊겼을 수 있다
                 store.apply(batch, epoch);
                 return;
             } catch (ProjectionStore.FencedException e) {
