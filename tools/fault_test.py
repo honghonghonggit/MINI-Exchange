@@ -17,7 +17,7 @@ psql과 Java 21이 필요하다. 시험용으로 만든 빈 DB를 지정할 것(
 DB 장애는 서버와 DB 사이에 둔 중계기로 만들므로 DB 자체는 건드리지 않는다.
 프로세스 종료만 시험한다. 정전처럼 OS까지 죽는 상황은 fsync에 맡기며 여기서는 확인하지 못한다.
 """
-import argparse, collections, json, os, pathlib, random, shutil, signal, socket, subprocess, sys, tempfile, threading, time
+import argparse, collections, http.client, json, os, pathlib, random, shutil, signal, socket, subprocess, sys, tempfile, threading, time
 import urllib.error, urllib.parse, urllib.request
 
 ALL = ["kill", "db-cut", "db-freeze", "db-reply", "db-cut+kill", "pause", "disk-full"]
@@ -151,7 +151,7 @@ class Viewers(threading.Thread):
     def look():
         try:
             get("/trades", 60)
-        except (OSError, ValueError):
+        except (OSError, ValueError, http.client.HTTPException): # 읽는 도중 서버가 죽는 것도 시험의 일부다
             pass
 
 

@@ -67,3 +67,20 @@
   letter-spacing: 0.06em;
   margin-bottom: 10px;
 }
+
+/* 세 칸이 나란히 들어가지 않는 폭. 줄이지 않으면 가운데 정렬 때문에 호가창이 화면 왼쪽으로 잘린다. */
+@media (max-width: 1080px) {
+  .main-row { flex-wrap: wrap; }
+  .main-row > .trade-tape { max-height: 740px; overflow-y: auto; } /* 옆의 호가창 높이쯤. 길어지면 차트를 밀어낸다 */
+}
+
+@media (max-width: 640px) {
+  .app-header { padding: 16px; }
+  .app-main { padding: 16px; }
+  .app-main .metrics-grid { grid-template-columns: repeat(2, 1fr); }
+  .main-row { flex-direction: column; align-items: stretch; flex-wrap: nowrap; }
+  .main-row > .ob-container,
+  .main-row > .trade-tape,
+  .main-row > .main-col { width: 100%; flex: none; }
+  .main-row > .trade-tape { order: 1; max-height: none; } /* 체결 목록이 길어 차트를 밀어내지 않게 맨 아래로 */
+}
